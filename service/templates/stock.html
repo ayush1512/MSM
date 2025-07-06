@@ -607,6 +607,7 @@
                     <option value="all">All Stock</option>
                     <option value="expired">Expired Items</option>
                     <option value="expiring-soon">Expiring Soon (3 Months)</option>
+                    <option value="expiring-6months">Expiring in 6 Months</option>
                     <option value="valid">Valid Items</option>
                 </select>
             </div>
@@ -667,7 +668,7 @@
                             <div class="col">
                                 <label for="edit-mfg-date" class="form-label">Mfg Date (MM/YYYY)</label>
                                 <input type="text" class="form-control" id="edit-mfg-date"
-                                    placeholder="MM/YYYY" pattern="(0[1-9]|1[0-2])\/\d{4}">
+                                    placeholder="MM/YYYY (Optional)">
                             </div>
                             <div class="col">
                                 <label for="edit-exp-date" class="form-label">Exp Date (MM/YYYY)</label>
@@ -841,6 +842,12 @@
                 return false;
             }
 
+            // Optional validation for mfg date only if provided
+            if (mfgDate && !datePattern.test(mfgDate)) {
+                alert('Manufacturing date should be in MM/YYYY format');
+                return false;
+            }
+
             return true;
         } function fetchStockData() {
             $.ajax({
@@ -921,9 +928,29 @@
 
             const now = new Date();
             const threeMonthsFromNow = new Date();
+            
             threeMonthsFromNow.setMonth(now.getMonth() + 3);
 
             return expiry <= threeMonthsFromNow;
+        }
+
+        function isExpiring6Months(expDate) {
+            if (!expDate) return false;
+            if (isExpired(expDate)) return false;
+
+            const parts = expDate.split('/');
+            if (parts.length !== 2) return false;
+
+            const expMonth = parseInt(parts[0]) - 1; // JavaScript months are 0-based
+            const expYear = parseInt(parts[1]);
+            const expiry = new Date(expYear, expMonth + 1, 0); // Last day of expiry month
+
+            const now = new Date();
+            const sixMonthsFromNow = new Date();
+            
+            sixMonthsFromNow.setMonth(now.getMonth() + 6);
+
+            return expiry <= sixMonthsFromNow;
         } function filterByExpiry(filter) {
             if (filter === 'all') {
                 updateStockTable(stockData);
@@ -936,6 +963,8 @@
                         return isExpired(stock.expiry);
                     case 'expiring-soon':
                         return !isExpired(stock.expiry) && isNearExpiry(stock.expiry);
+                    case 'expiring-6months':
+                        return !isExpired(stock.expiry) && isExpiring6Months(stock.expiry);
                     case 'valid':
                         return !isExpired(stock.expiry) && !isNearExpiry(stock.expiry);
                     default:

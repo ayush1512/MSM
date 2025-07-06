@@ -240,61 +240,6 @@ def process_image():
         logging.exception("Full exception details:")
         return jsonify({"error": "Failed to process image", "details": str(e)}), 500
 
-@product_bp.route('/update_stock', methods=['PUT'])
-def update_stock():
-    try:
-        data = request.json
-        required_fields = ['medicine_id', 'batch_no', 'mfg_date', 'exp_date', 'mrp', 'quantity', 'image_url']
-        
-        if not all(field in data for field in required_fields):
-            return jsonify({"error": "Missing required fields"}), 400
-
-        # Check if stock with same batch number exists
-        existing_stock = stock_collection.find_one({
-            'medicine_id': ObjectId(data['medicine_id']),
-            'batch_no': data['batch_no']
-        })
-
-        update_data = {
-            'mfg_date': data['mfg_date'],
-            'exp_date': data['exp_date'],
-            'mrp': float(data['mrp']),
-            'quantity': int(data['quantity']),
-            'updated_at': datetime.utcnow()
-        }
-
-        if existing_stock:
-            # Update existing stock
-            stock_collection.update_one(
-                {'_id': existing_stock['_id']},
-                {'$set': update_data}
-            )
-            message = 'Stock information updated successfully'
-            stock_id = str(existing_stock['_id'])
-        else:
-            # Create new stock entry
-            stock = Stock(
-                medicine_id=ObjectId(data['medicine_id']),
-                batch_no=data['batch_no'],
-                mfg_date=data['mfg_date'],
-                exp_date=data['exp_date'],
-                mrp=float(data['mrp']),
-                quantity=int(data['quantity']),
-                image_url=data['image_url']
-            )
-            result = stock_collection.insert_one(stock.to_dict())
-            message = 'New stock entry created successfully'
-            stock_id = str(result.inserted_id)
-        
-        return jsonify({
-            'stock_id': stock_id,
-            'message': message
-        }), 201
-
-    except Exception as e:
-        logging.error(f"Error updating stock: {str(e)}")
-        return jsonify({'error': str(e)}), 500
-
 @product_bp.route('/stock', methods=['GET'])
 def get_stock():
     try:
@@ -416,6 +361,44 @@ def delete_stock(stock_id):
         logging.error(f"Error deleting stock: {str(e)}")
         return jsonify({'error': str(e)}), 500
 
+@product_bp.route('/stock/<stock_id>', methods=['PUT'])
+def update_individual_stock(stock_id):
+    try:
+        data = request.json
+        
+        # Validate required fields
+        if not data:
+            return jsonify({'error': 'No data provided'}), 400
+            
+        # Build update document
+        update_data = {}
+        
+        if 'batch' in data:
+            update_data['batch_no'] = data['batch']
+        if 'expiry' in data:
+            update_data['exp_date'] = data['expiry']
+        if 'price' in data:
+            update_data['mrp'] = float(data['price'])
+        if 'stock' in data:
+            update_data['quantity'] = int(data['stock'])
+            
+        update_data['updated_at'] = datetime.utcnow()
+        
+        # Update the stock
+        result = stock_collection.update_one(
+            {'_id': ObjectId(stock_id)},
+            {'$set': update_data}
+        )
+        
+        if result.matched_count == 0:
+            return jsonify({'error': 'Stock not found'}), 404
+            
+        return jsonify({'message': 'Stock updated successfully'}), 200
+
+    except Exception as e:
+        logging.error(f"Error updating individual stock: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
 @product_bp.route('/stock_page')
 def stock_page():
     return render_template('stock.html')
@@ -472,6 +455,61 @@ def verify_medicine():
 
 @product_bp.route('/save_product', methods=['POST'])
 def save_product():
+    try:
+        data = request.json
+        
+        # Check required fields
+        required_fields = ['productId', 'batchNumber', 'mfgDate', 'expiryDate', 'price']
+        missing_fields = [field for field in required_fields if field not in data or not data[field]]
+        
+        if missing_fields:
+            return jsonify({
+                'error': f"Missing required fields: {', '.join(missing_fields)}"
+            }), 400
+            
+        # Prepare stock data with optional fields
+        stock_data = {
+            'medicine_id': ObjectId(data['productId']),
+            'batch_no': data['batchNumber'],
+            'mfg_date': data['mfgDate'],
+            'exp_date': data['expiryDate'],
+            'mrp': float(data['price']),
+            'quantity': int(data.get('quantity', 0)),
+            'image_url': data.get('imageUrl'),
+            'shop_owner': session['user']
+        }
+        
+        # Check if medicine exists
+        medicine = medicine_collection.find_one({'_id': ObjectId(data['productId'])})
+        if not medicine:
+            return jsonify({'error': 'Medicine not found'}), 404
+            
+        # Check if stock with same batch number exists
+        existing_stock = stock_collection.find_one({
+            'medicine_id': ObjectId(data['productId']),
+            'batch_no': data['batchNumber']
+        })
+        
+        if existing_stock:
+            return jsonify({
+                'error': 'Stock with this batch number already exists',
+                'stock_id': str(existing_stock['_id'])
+            }), 409  # Conflict
+        
+        # Create and save new stock
+        stock = Stock(**stock_data)
+        stock_dict = stock.to_dict()
+        result = stock_collection.insert_one(stock_dict)
+        
+        return jsonify({
+            'message': 'Product saved to stock successfully',
+            'stock_id': str(result.inserted_id)
+        }), 201
+
+    except Exception as e:
+        logging.error(f"Error saving product to stock: {str(e)}")
+        logging.exception("Full exception details:")
+        return jsonify({'error': str(e)}), 500
     try:
         data = request.json
         
