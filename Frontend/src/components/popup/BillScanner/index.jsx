@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Upload, Camera, Loader, CheckCircle, RefreshCw, FileText, Edit, ChevronLeft, ChevronRight, Save, Trash2, PlusCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useSocket } from '../../../hooks/useSocket';
 
 export default function BillScanner({ externalOpen, onClose, hideButton }) {
     // State management
@@ -15,6 +16,12 @@ export default function BillScanner({ externalOpen, onClose, hideButton }) {
     const [editedBill, setEditedBill] = useState(null);
     const [viewMode, setViewMode] = useState('scan'); // 'scan', 'edit', 'list'
     const fileInputRef = useRef(null);
+    
+    // Real-time progress state (populated via WebSocket)
+    const [processingStatus, setProcessingStatus] = useState({ stage: '', message: '', percent: 0 });
+
+    // WebSocket hook for real-time processing progress
+    const { subscribeProcessing, unsubscribeProcessing } = useSocket();
     
     // Camera state management
     const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -46,6 +53,24 @@ export default function BillScanner({ externalOpen, onClose, hideButton }) {
 
     // Process the uploaded image - modified to support multiple bills
     const processImage = async (imageData, fileType, filename = "bill.jpg", isLastFile = true) => {
+        // Generate a unique correlation token for this upload so the
+        // WebSocket room can be targeted with progress events.
+        const requestId = `bill-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+        // Subscribe before the HTTP call so events aren't missed.
+        subscribeProcessing(requestId, {
+            onProgress: ({ stage, message, percent }) => {
+                setProcessingStatus({ stage, message, percent });
+            },
+            onComplete: () => {
+                unsubscribeProcessing(requestId);
+            },
+            onError: ({ error }) => {
+                console.error('[ws] processing_error:', error);
+                unsubscribeProcessing(requestId);
+            },
+        });
+
         try {
             const base64Response = await fetch(imageData);
             const blob = await base64Response.blob();
@@ -59,6 +84,8 @@ export default function BillScanner({ externalOpen, onClose, hideButton }) {
 
             const formData = new FormData();
             formData.append('bill', blob, `bill.${extension}`);
+            // Pass request_id so the backend can target the right WS room.
+            formData.append('request_id', requestId);
             
             if (fileType) {
                 formData.append('file_type', fileType);
@@ -123,6 +150,7 @@ export default function BillScanner({ externalOpen, onClose, hideButton }) {
             }
         } catch (error) {
             console.error('Error processing bill:', error);
+            unsubscribeProcessing(requestId);
             setResult(`Error: ${error.message}`);
             setIsProcessing(false);
         }
@@ -1009,15 +1037,23 @@ export default function BillScanner({ externalOpen, onClose, hideButton }) {
                                                 <Loader size={48} className="text-brand-500 dark:text-brand-400" />
                                             </motion.div>
                                             <motion.p 
-                                                className="text-gray-600 dark:text-gray-300"
+                                                className="text-gray-600 dark:text-gray-300 mb-3"
                                                 animate={{ opacity: [0.5, 1, 0.5] }}
                                                 transition={{ 
                                                     duration: 1.5, 
                                                     repeat: Infinity,
                                                 }}
                                             >
-                                                Processing your bills...
+                                                {processingStatus.message || 'Processing your bills...'}
                                             </motion.p>
+                                            {processingStatus.percent > 0 && (
+                                                <div className="w-48 bg-gray-200 dark:bg-navy-700 rounded-full h-1.5">
+                                                    <div
+                                                        className="bg-brand-500 h-1.5 rounded-full transition-all duration-300"
+                                                        style={{ width: `${processingStatus.percent}%` }}
+                                                    />
+                                                </div>
+                                            )}
                                         </motion.div>
                                     )}
                                     

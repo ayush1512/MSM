@@ -4,6 +4,7 @@ from routes import init_routes
 from Prescription.services.db_service import DatabaseService
 from flask_cors import CORS
 from flask import Flask, render_template, request, jsonify
+from flask_socketio import SocketIO
 import cloudinary
 import cloudinary.uploader
 import logging
@@ -26,6 +27,17 @@ logging.getLogger('together').setLevel(logging.ERROR)
 logging.getLogger('urllib3').setLevel(logging.ERROR)
 
 app = Flask(__name__)
+
+# Initialize Socket.IO with threading mode for async support
+_ALLOWED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+socketio = SocketIO(
+    app,
+    cors_allowed_origins=_ALLOWED_ORIGINS,
+    async_mode='threading',
+    manage_session=False,
+    logger=False,
+    engineio_logger=False,
+)
 
 # Session and cookie configuration
 app.config.update(
@@ -67,7 +79,7 @@ app.config['TOGETHER_API_KEY'] = together_api_key
 app.db = DatabaseService()
 
 # Initialize routes - all routes are now handled through blueprints
-init_routes(app)
+init_routes(app, socketio)
 
 @app.route('/')
 def index():
@@ -120,8 +132,9 @@ if __name__ == '__main__':
     # Set debug mode based on environment
     debug_mode = os.getenv('FLASK_ENV', 'production').lower() == 'development'
     
-    app.run(
+    socketio.run(
+        app,
         debug=debug_mode,
-        host='0.0.0.0', 
-        port=port
+        host='0.0.0.0',
+        port=port,
     )
