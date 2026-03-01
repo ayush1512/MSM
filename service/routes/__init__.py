@@ -8,13 +8,14 @@ from .product import product_bp, init_product_bp
 from .customers import init_customers_bp
 from .sales import init_sales_bp
 from .stock import init_stock_bp
+from .ws_handlers import register_ws_handlers
 load_dotenv()
 
 # Create OAuth object to be used with the app
 oauth = OAuth()
 
-def init_routes(app):
-    """Initialize routes"""
+def init_routes(app, socketio):
+    """Initialize routes and WebSocket handlers"""
     # Initialize OAuth with the app
     oauth.init_app(app)
     
@@ -25,7 +26,7 @@ def init_routes(app):
     init_user_bp(app, oauth)
     
     # Initialize bill scanner blueprint with app
-    init_bill_scanner(app)
+    init_bill_scanner(app, socketio)
     
     # Initialize product blueprint with app
     init_product_bp(app)
@@ -41,6 +42,9 @@ def init_routes(app):
     # Register other blueprints
     app.register_blueprint(prescription_bp)
     app.register_blueprint(bill_scanner_bp, url_prefix='/bill-scanner')
+
+    # Register WebSocket event handlers
+    register_ws_handlers(socketio)
     
     @app.errorhandler(404)
     def not_found(e):

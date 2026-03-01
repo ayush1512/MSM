@@ -1,5 +1,6 @@
 Flask
 flask-cors
+flask-socketio
 together
 python-dotenv
 requests

@@ -14,12 +14,40 @@ bill_scanner_bp = Blueprint('bill_scanner', __name__)
 bill_processor = None
 bill_model = None
 enrichment_service = None
+_socketio = None
 
-def init_bill_scanner(app):
+# Room naming must match ws_handlers.py
+_PROCESSING_ROOM = "processing:{request_id}"
+
+
+def _emit_progress(request_id, stage, message, percent):
+    """Emit a ``processing_progress`` event to the room for *request_id*.
+
+    Called from within the HTTP request context (Flask request thread), so
+    ``socketio.emit`` is safe to call directly.
+
+    Args:
+        request_id (str): Opaque token that matches the client subscription.
+        stage       (str): Human-readable stage label, e.g. ``"extracting"``.
+        message     (str): Detail message.
+        percent     (int): Progress 0–100.
+    """
+    if _socketio is None:
+        return
+    room = _PROCESSING_ROOM.format(request_id=request_id)
+    _socketio.emit(
+        "processing_progress",
+        {"request_id": request_id, "stage": stage, "message": message, "percent": percent},
+        room=room,
+    )
+
+
+def init_bill_scanner(app, socketio):
     """Initialize bill scanner dependencies"""
-    global bill_processor, bill_model, enrichment_service
+    global bill_processor, bill_model, enrichment_service, _socketio
     bill_processor = BillProcessor()
     bill_model = BillModel(app.db)
+    _socketio = socketio
     
     # Initialize with debug mode from app configuration
     debug_mode = app.config.get('DEBUG', False)
@@ -33,7 +61,19 @@ def init_bill_scanner(app):
 
 @bill_scanner_bp.route('/upload', methods=['POST'])
 def upload_bill():
-    """Upload and process a bill image or PDF"""
+    """Upload and process a bill image or PDF.
+
+    Accepts an optional ``request_id`` form field.  When present, the
+    endpoint emits ``processing_progress`` / ``processing_complete`` /
+    ``processing_error`` WebSocket events to the ``processing:<request_id>``
+    room so that connected clients receive real-time status updates.
+
+    Form fields:
+        bill       (file, required)  – image or PDF of the bill.
+        request_id (str, optional)   – client-supplied correlation token.
+    """
+    request_id = request.form.get("request_id", "")
+
     try:
         if 'bill' not in request.files:
             return jsonify({"error": "No file part"}), 400
@@ -41,9 +81,14 @@ def upload_bill():
         bill_file = request.files['bill']
         if bill_file.filename == '':
             return jsonify({"error": "No selected file"}), 400
+
+        _emit_progress(request_id, "uploading", "File received, uploading to cloud storage…", 10)
         
         # Process the bill file
+        _emit_progress(request_id, "extracting", "Extracting text from bill image…", 30)
         processed_results = bill_processor.process_bill_file(bill_file, bill_file.filename)
+
+        _emit_progress(request_id, "saving", "Saving extracted bill data to database…", 80)
         
         # Save results to database
         saved_results = []
@@ -53,6 +98,15 @@ def upload_bill():
             result_with_id = result.copy()
             result_with_id["bill_id"] = bill_id
             saved_results.append(result_with_id)
+
+        _emit_progress(request_id, "complete", "Bill processed successfully.", 100)
+        if request_id and _socketio:
+            room = _PROCESSING_ROOM.format(request_id=request_id)
+            _socketio.emit(
+                "processing_complete",
+                {"request_id": request_id, "result": saved_results},
+                room=room,
+            )
         
         return jsonify({
             "success": True,
@@ -61,9 +115,15 @@ def upload_bill():
     
     except ValueError as e:
         # Handle specific validation errors
+        if request_id and _socketio:
+            room = _PROCESSING_ROOM.format(request_id=request_id)
+            _socketio.emit("processing_error", {"request_id": request_id, "error": str(e)}, room=room)
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         # Handle other errors
+        if request_id and _socketio:
+            room = _PROCESSING_ROOM.format(request_id=request_id)
+            _socketio.emit("processing_error", {"request_id": request_id, "error": str(e)}, room=room)
         return jsonify({"error": f"Failed to process bill: {str(e)}"}), 500
 
 @bill_scanner_bp.route('/bills', methods=['GET'])
